@@ -237,6 +237,13 @@ struct SessionSummaryView: View {
                     Text("このランを端末内の履歴に保存しました。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                GroupBox("補給計画をもっと詳しく") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("このアプリだけで補給のタイミングを確認・記録できます。詳しい補給計画はRunning Race Mate、走行中の確認・記録はランの足あとで。")
+                        Link("Running Race MateをApp Storeで見る", destination: URL(string: "https://apps.apple.com/jp/app/running-race-mate/id6790132508")!)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Button(historySaveFailed ? "保存せずホームへ戻る" : "ホームへ戻る", action: onDone)
                     .buttonStyle(.borderedProminent).controlSize(.large)
             }
