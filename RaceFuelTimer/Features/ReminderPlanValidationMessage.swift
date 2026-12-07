@@ -9,6 +9,8 @@ extension ReminderPlanValidationError {
             "\(kind.defaultDisplayName)の最初の通知を整数で入力してください。"
         case let .firstReminderOutOfRange(kind):
             "\(kind.defaultDisplayName)の最初の通知は 5〜240 分にしてください。"
+        case let .firstReminderAfterEnd(kind):
+            "\(kind.defaultDisplayName)の通知間隔を終了予定以下にしてください。"
         case let .missingRepeatInterval(kind):
             "\(kind.defaultDisplayName)の繰り返し間隔を整数で入力してください。"
         case let .repeatIntervalOutOfRange(kind):

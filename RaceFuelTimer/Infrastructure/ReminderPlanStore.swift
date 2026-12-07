@@ -8,13 +8,15 @@ struct SavedPlan: Equatable {
     let hydration: ReminderSetting
     let fuel: ReminderSetting
     let notificationEndMinutes: Int
+    let additionalSettings: [ReminderKind: ReminderSetting]
 
     init?(
         version: Int = Self.currentVersion,
         selectedDistanceKilometers: Double,
         hydration: ReminderSetting,
         fuel: ReminderSetting,
-        notificationEndMinutes: Int = 240
+        notificationEndMinutes: Int = 240,
+        additionalSettings: [ReminderKind: ReminderSetting] = [:]
     ) {
         guard version == Self.currentVersion,
               selectedDistanceKilometers.isFinite,
@@ -24,7 +26,8 @@ struct SavedPlan: Equatable {
               ReminderPlan(
                   hydration: hydration,
                   fuel: fuel,
-                  notificationEndMinutes: notificationEndMinutes
+                  notificationEndMinutes: notificationEndMinutes,
+                  additionalSettings: additionalSettings
               ).validationErrors().isEmpty
         else {
             return nil
@@ -35,6 +38,7 @@ struct SavedPlan: Equatable {
         self.hydration = hydration
         self.fuel = fuel
         self.notificationEndMinutes = notificationEndMinutes
+        self.additionalSettings = additionalSettings
     }
 
     private static func isValidStoredSetting(_ setting: ReminderSetting) -> Bool {
@@ -103,6 +107,9 @@ private struct SavedPlanPayload: Codable {
     let hydration: ReminderSettingPayload
     let fuel: ReminderSettingPayload
     let notificationEndMinutes: Int?
+    let gel: ReminderSettingPayload?
+    let minerals: ReminderSettingPayload?
+    let caffeine: ReminderSettingPayload?
 
     init(savedPlan: SavedPlan) {
         version = savedPlan.version
@@ -110,6 +117,9 @@ private struct SavedPlanPayload: Codable {
         hydration = .init(setting: savedPlan.hydration)
         fuel = .init(setting: savedPlan.fuel)
         notificationEndMinutes = savedPlan.notificationEndMinutes
+        gel = savedPlan.additionalSettings[.gel].map(ReminderSettingPayload.init(setting:))
+        minerals = savedPlan.additionalSettings[.minerals].map(ReminderSettingPayload.init(setting:))
+        caffeine = savedPlan.additionalSettings[.caffeine].map(ReminderSettingPayload.init(setting:))
     }
 
     var savedPlan: SavedPlan? {
@@ -119,7 +129,12 @@ private struct SavedPlanPayload: Codable {
             selectedDistanceKilometers: selectedDistanceKilometers,
             hydration: hydration.reminderSetting(normalizingLegacyInterval: notificationEndMinutes == nil),
             fuel: fuel.reminderSetting(normalizingLegacyInterval: notificationEndMinutes == nil),
-            notificationEndMinutes: notificationEndMinutes ?? 240
+            notificationEndMinutes: notificationEndMinutes ?? 240,
+            additionalSettings: Dictionary(uniqueKeysWithValues: [
+                (ReminderKind.gel, gel), (.minerals, minerals), (.caffeine, caffeine)
+            ].compactMap { kind, payload in
+                payload.map { (kind, $0.reminderSetting(normalizingLegacyInterval: false)) }
+            })
         )
     }
 }

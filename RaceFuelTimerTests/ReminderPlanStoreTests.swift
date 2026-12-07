@@ -235,3 +235,21 @@ func 書き込み先を作成できない場合は履歴保存が失敗する() 
     // Assert
     #expect(try Data(contentsOf: parent) == Data("existing".utf8))
 }
+
+@Test("種類別の設定を保存して復元する")
+func 種類別設定の保存と復元() throws {
+    // Arrange
+    let suite = "ReminderPlanStoreTests." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ReminderPlanStore(defaults: defaults)
+    let saved = try #require(SavedPlan(selectedDistanceKilometers: 10, hydration: .init(isEnabled: false), fuel: .init(isEnabled: false), notificationEndMinutes: 120,
+                                      additionalSettings: [.caffeine: .init(isEnabled: true, firstReminderMinutes: 30, repeatIntervalMinutes: 30)]))
+
+    // Act
+    store.save(saved)
+    let restored = store.load()
+
+    // Assert
+    #expect(restored == saved)
+}

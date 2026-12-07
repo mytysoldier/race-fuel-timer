@@ -12,7 +12,7 @@ struct SessionActivitySnapshot: Equatable {
         content = .init(
             timerStart: timerStart,
             pausedAt: session.pausedAt,
-            reminderName: reminder.map { $0.displayNames[.hydration] ?? "補給の時間です" },
+            reminderName: reminder.map { $0.notificationBody },
             reminderDate: reminder.map { timerStart.addingTimeInterval(TimeInterval($0.trigger.minutes * 60)) }
         )
     }

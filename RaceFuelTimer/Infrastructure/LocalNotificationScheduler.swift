@@ -214,6 +214,6 @@ extension ScheduledReminder {
     }
 
     var notificationBody: String {
-        displayNames[.hydration] ?? "補給の時間です"
+        kinds.sorted { $0.rawValue < $1.rawValue }.compactMap { displayNames[$0] }.joined(separator: "・")
     }
 }

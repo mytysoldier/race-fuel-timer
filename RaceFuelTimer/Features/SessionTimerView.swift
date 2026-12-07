@@ -110,34 +110,36 @@ struct SessionTimerView: View {
     @ViewBuilder
     private func recordingSection(at date: Date) -> some View {
         GroupBox("補給の記録") {
-            if let target = session.recordingTarget(at: date) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("記録対象：開始から \(target.trigger.minutes) 分の予定")
-                        .font(.headline)
-                    Text(target.trigger.minutes <= session.elapsedMinutes(at: date)
-                         ? "到来済みで未記録の予定です。" : "次回の予定を先に記録できます。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            recordingButtons(for: target.identifier)
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-
-                        VStack(alignment: .leading) {
-                            recordingButtons(for: target.identifier)
-                        }
-                    }
-                    .controlSize(.large)
-                    .disabled(session.state != .running)
-                    if session.state == .paused {
-                        Text("記録するにはタイマーを再開してください。")
-                            .font(.footnote)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
+            let targets = ReminderKind.allCases.compactMap { kind in
+                session.recordingTarget(at: date, kind: kind).map { (kind, $0) }
+            }
+            if targets.isEmpty {
                 Text("記録できる予定はありません。")
                     .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(targets, id: \.0) { kind, target in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("\(kind.defaultDisplayName)：開始から \(target.trigger.minutes) 分の予定")
+                                .font(.headline)
+                            Text(target.trigger.minutes <= session.elapsedMinutes(at: date)
+                                 ? "到来済みで未記録の予定です。" : "次回の予定を先に記録できます。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            ViewThatFits(in: .horizontal) {
+                                HStack { recordingButtons(for: target.identifier) }
+                                    .fixedSize(horizontal: true, vertical: false)
+                                VStack(alignment: .leading) { recordingButtons(for: target.identifier) }
+                            }
+                            .controlSize(.large)
+                            .disabled(session.state != .running)
+                            if session.state == .paused {
+                                Text("記録するにはタイマーを再開してください。")
+                                    .font(.footnote)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
             }
         }
     }
@@ -210,6 +212,7 @@ struct SessionTimerView: View {
 
 struct SessionSummaryView: View {
     let summary: SessionSummary
+    let session: Session
     let historySaveFailed: Bool
     let onRetry: () -> Void
     let onDone: () -> Void
@@ -219,6 +222,22 @@ struct SessionSummaryView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("今回のラン").font(.title.bold())
                 LabeledContent("経過時間", value: Duration.seconds(summary.elapsedSeconds).formatted(.time(pattern: .hourMinuteSecond)))
+                ForEach(ReminderKind.allCases, id: \.self) { kind in
+                    let reminders = session.schedule.filter { $0.kinds.contains(kind) }
+                    if !reminders.isEmpty {
+                        let due = reminders.filter { $0.trigger.minutes <= session.elapsedMinutes(at: session.endedAt ?? .now) }
+                        let taken = reminders.filter { session.records[$0.identifier]?.result == .taken }.count
+                        let skipped = reminders.filter { session.records[$0.identifier]?.result == .skipped }.count
+                        GroupBox(kind.defaultDisplayName) {
+                            VStack(alignment: .leading) {
+                                LabeledContent("到来した予定", value: "\(due.count)回")
+                                LabeledContent("摂った", value: "\(taken)回")
+                                LabeledContent("スキップ", value: "\(skipped)回")
+                                LabeledContent("到来済み・未記録", value: "\(due.filter { session.records[$0.identifier] == nil }.count)回")
+                            }
+                        }
+                    }
+                }
                 LabeledContent("終了までに到来した予定", value: "\(summary.dueCount)回")
                 LabeledContent("摂った", value: "\(summary.takenCount)回")
                 LabeledContent("スキップ", value: "\(summary.skippedCount)回")

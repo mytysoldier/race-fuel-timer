@@ -3,13 +3,22 @@ import Foundation
 enum ReminderKind: String, CaseIterable, Hashable {
     case hydration
     case fuel
+    case gel
+    case minerals
+    case caffeine
 
     var defaultDisplayName: String {
         switch self {
         case .hydration:
-            "給水"
+            "補給"
         case .fuel:
             "補給"
+        case .gel:
+            "ジェル"
+        case .minerals:
+            "塩分・ミネラル"
+        case .caffeine:
+            "カフェイン"
         }
     }
 }
@@ -52,15 +61,18 @@ struct ReminderPlan: Equatable {
     let hydration: ReminderSetting
     let fuel: ReminderSetting
     let notificationEndMinutes: Int
+    let additionalSettings: [ReminderKind: ReminderSetting]
 
     init(
         hydration: ReminderSetting,
         fuel: ReminderSetting,
-        notificationEndMinutes: Int = 240
+        notificationEndMinutes: Int = 240,
+        additionalSettings: [ReminderKind: ReminderSetting] = [:]
     ) {
         self.hydration = hydration
         self.fuel = fuel
         self.notificationEndMinutes = notificationEndMinutes
+        self.additionalSettings = additionalSettings
     }
 
     func setting(for kind: ReminderKind) -> ReminderSetting {
@@ -69,18 +81,22 @@ struct ReminderPlan: Equatable {
             hydration
         case .fuel:
             fuel
+        case .gel, .minerals, .caffeine:
+            additionalSettings[kind] ?? .init(isEnabled: false)
         }
     }
 
     func validationErrors() -> [ReminderPlanValidationError] {
         var errors: [ReminderPlanValidationError] = []
-        if hydration.isEnabled {
-            let kind = ReminderKind.hydration
-            let setting = hydration
+        for kind in [ReminderKind.hydration, .gel, .minerals, .caffeine] {
+            let setting = setting(for: kind)
+            guard setting.isEnabled else { continue }
 
             if let firstReminderMinutes = setting.firstReminderMinutes {
                 if !Self.allowedReminderMinutes.contains(firstReminderMinutes) {
                     errors.append(.firstReminderOutOfRange(kind))
+                } else if kind != .hydration && firstReminderMinutes > notificationEndMinutes {
+                    errors.append(.firstReminderAfterEnd(kind))
                 }
             } else {
                 errors.append(.missingFirstReminder(kind))
@@ -120,24 +136,23 @@ struct ReminderPlan: Equatable {
     }
 
     private func scheduledRemindersUnchecked() -> [ScheduledReminder] {
-        guard hydration.isEnabled,
-              let firstReminderMinutes = hydration.firstReminderMinutes,
-              let repeatIntervalMinutes = hydration.repeatIntervalMinutes
-        else {
-            return []
-        }
-
-        let message = hydration.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return stride(
-            from: firstReminderMinutes,
-            through: notificationEndMinutes,
-            by: repeatIntervalMinutes
-        ).map { minute in
-            ScheduledReminder(
-                trigger: .elapsedMinutes(minute),
-                kinds: [.hydration],
-                displayNames: [.hydration: message.isEmpty ? "補給の時間です" : message]
-            )
+        let kinds: [ReminderKind] = [.hydration, .gel, .minerals, .caffeine]
+        return kinds.flatMap { kind -> [ScheduledReminder] in
+            let setting = setting(for: kind)
+            guard setting.isEnabled, let first = setting.firstReminderMinutes,
+                  let interval = setting.repeatIntervalMinutes, interval > 0 else { return [] }
+            let message = setting.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return stride(from: first, through: notificationEndMinutes, by: interval).map { minute in
+                ScheduledReminder(
+                    trigger: .elapsedMinutes(minute),
+                    kinds: [kind],
+                    displayNames: [kind: message.isEmpty ? (kind == .hydration ? "補給の時間です" : "\(kind.defaultDisplayName)の時間です") : message]
+                )
+            }
+        }.sorted { lhs, rhs in
+            lhs.trigger.minutes == rhs.trigger.minutes
+                ? lhs.identifier < rhs.identifier
+                : lhs.trigger.minutes < rhs.trigger.minutes
         }
     }
 }
@@ -146,6 +161,7 @@ enum ReminderPlanValidationError: Error, Equatable {
     case noReminderEnabled
     case missingFirstReminder(ReminderKind)
     case firstReminderOutOfRange(ReminderKind)
+    case firstReminderAfterEnd(ReminderKind)
     case missingRepeatInterval(ReminderKind)
     case repeatIntervalOutOfRange(ReminderKind)
     case displayNameTooLong(ReminderKind)
@@ -301,8 +317,10 @@ struct SessionSummary: Codable, Equatable {
 
 extension Session {
     // 到来済みの未記録を優先し、なければ次回予定を先行記録できる。
-    func recordingTarget(at date: Date) -> ScheduledReminder? {
-        let unrecorded = schedule.filter { records[$0.identifier] == nil }
+    func recordingTarget(at date: Date, kind: ReminderKind? = nil) -> ScheduledReminder? {
+        let unrecorded = schedule.filter { reminder in
+            records[reminder.identifier] == nil && (kind.map { reminder.kinds.contains($0) } ?? true)
+        }
         return unrecorded.first { $0.trigger.minutes <= elapsedMinutes(at: date) }
             ?? unrecorded.first
     }
@@ -310,7 +328,9 @@ extension Session {
     @discardableResult
     mutating func record(_ result: IntakeResult, reminderID: String, at date: Date) -> Bool {
         guard state == .running,
-              recordingTarget(at: date)?.identifier == reminderID,
+              let reminder = schedule.first(where: { $0.identifier == reminderID }),
+              let kind = reminder.kinds.first,
+              recordingTarget(at: date, kind: kind)?.identifier == reminderID,
               records[reminderID] == nil else { return false }
         records[reminderID] = IntakeRecord(reminderID: reminderID, recordedAt: date, result: result)
         return true

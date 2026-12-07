@@ -24,8 +24,8 @@ struct RaceFuelTimerApp: App {
     var body: some Scene {
         WindowGroup {
             NavigationStack {
-                if let summary = session?.summary {
-                    SessionSummaryView(summary: summary, historySaveFailed: historySaveFailed, onRetry: saveHistory) { session = nil }
+                if let session, let summary = session.summary {
+                    SessionSummaryView(summary: summary, session: session, historySaveFailed: historySaveFailed, onRetry: saveHistory) { self.session = nil }
                 } else if let currentSession = session {
                     SessionTimerView(
                         session: currentSession,
