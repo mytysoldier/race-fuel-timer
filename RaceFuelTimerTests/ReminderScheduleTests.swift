@@ -406,6 +406,36 @@ func 通知許可待ちの記録と再開でも記録済み通知を再予約し
     #expect(!center.requests.keys.contains { $0.hasPrefix(id + "-") })
 }
 
+@Test("通知許可確認中に一時停止して再開しても通知を予約する")
+@MainActor
+func 通知許可確認中の一時停止と再開() async throws {
+    // Arrange
+    let center = 記録通知センター()
+    let scheduler = LocalNotificationScheduler(center: center)
+    var session = try Session(plan: ReminderPlan(
+        hydration: .init(isEnabled: false), fuel: .init(isEnabled: false), notificationEndMinutes: 30,
+        additionalSettings: [.gel: .init(isEnabled: true, firstReminderMinutes: 10, repeatIntervalMinutes: 10)]))
+    var resumedOperation: UUID?
+    center.duringAuthorization = {
+        center.duringAuthorization = nil
+        session.pause(at: .now)
+        scheduler.cancelScheduledReminders()
+        session.resume(at: .now)
+        resumedOperation = scheduler.beginNotificationOperation()
+    }
+    let initialOperation = scheduler.beginNotificationOperation()
+
+    // Act
+    await scheduler.requestAuthorizationAndSchedule(for: session, operationID: initialOperation)
+    let operation = try #require(resumedOperation)
+    await scheduler.requestAuthorizationAndSchedule(for: session, operationID: operation)
+
+    // Assert
+    #expect(scheduler.authorization == .authorized)
+    #expect(center.requests.count == 3)
+    #expect(center.requests.keys.allSatisfy { $0.hasSuffix(operation.uuidString) })
+}
+
 @Test("通知追加中の終了は後続を含む全通知を取り消す")
 @MainActor
 func 通知追加中の終了は後続を含む全通知を取り消す() async throws {

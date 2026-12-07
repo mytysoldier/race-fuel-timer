@@ -45,7 +45,7 @@ struct RaceFuelTimerApp: App {
                             guard notificationsAreEnabledForCurrentSession else { return }
                             let operationID = notificationScheduler.beginNotificationOperation()
                             Task {
-                                await notificationScheduler.scheduleReminders(
+                                await notificationScheduler.requestAuthorizationAndSchedule(
                                     for: session,
                                     operationID: operationID
                                 )
