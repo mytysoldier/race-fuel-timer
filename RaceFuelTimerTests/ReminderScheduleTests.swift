@@ -536,3 +536,77 @@ func 古い予約操作を再開させない() async throws {
     #expect(center.requests.count == 3)
     #expect(center.requests.keys.allSatisfy { $0.hasSuffix(newOperation.uuidString) })
 }
+
+@Test("種類ごとの間隔で予定を生成し同時刻でも別々に識別する")
+func 種類ごとの予定を生成する() throws {
+    // Arrange
+    let plan = ReminderPlan(
+        hydration: .init(isEnabled: false), fuel: .init(isEnabled: false), notificationEndMinutes: 60,
+        additionalSettings: [
+            .gel: .init(isEnabled: true, firstReminderMinutes: 20, repeatIntervalMinutes: 20),
+            .minerals: .init(isEnabled: true, firstReminderMinutes: 30, repeatIntervalMinutes: 30),
+            .caffeine: .init(isEnabled: false)
+        ]
+    )
+
+    // Act
+    let reminders = try plan.schedule().get()
+
+    // Assert
+    #expect(reminders.count == 5)
+    #expect(reminders.filter { $0.trigger.minutes == 60 }.count == 2)
+    #expect(Set(reminders.map(\.identifier)).count == reminders.count)
+    #expect(!reminders.contains { $0.kinds.contains(.caffeine) })
+}
+
+@Test("同時刻の異なる種類をそれぞれ記録し通知本文に種類が表示される")
+func 同時刻の種類別記録() throws {
+    // Arrange
+    let start = Date(timeIntervalSince1970: 0)
+    let plan = ReminderPlan(hydration: .init(isEnabled: false), fuel: .init(isEnabled: false), notificationEndMinutes: 30,
+                            additionalSettings: [.gel: .init(isEnabled: true, firstReminderMinutes: 10, repeatIntervalMinutes: 10),
+                                                 .minerals: .init(isEnabled: true, firstReminderMinutes: 10, repeatIntervalMinutes: 10)])
+    var session = try Session(plan: plan, startedAt: start)
+    let gel = try #require(session.recordingTarget(at: start, kind: .gel))
+    let minerals = try #require(session.recordingTarget(at: start, kind: .minerals))
+
+    // Act
+    let first = session.record(.taken, reminderID: gel.identifier, at: start)
+    let second = session.record(.skipped, reminderID: minerals.identifier, at: start)
+
+    // Assert
+    #expect(first && second)
+    #expect(gel.notificationBody.contains("ジェル"))
+    #expect(minerals.notificationBody.contains("塩分"))
+    #expect(session.records.count == 2)
+}
+
+@Test("新しい種類の最初の通知が終了予定より後なら開始を拒否する")
+func 終了予定より後の新しい通知を拒否する() {
+    // Arrange
+    let plan = ReminderPlan(hydration: .init(isEnabled: false), fuel: .init(isEnabled: false), notificationEndMinutes: 30,
+                            additionalSettings: [.caffeine: .init(isEnabled: true, firstReminderMinutes: 40, repeatIntervalMinutes: 40)])
+
+    // Act
+    let result = plan.schedule()
+
+    // Assert
+    #expect(result == .failure(.firstReminderAfterEnd(.caffeine)))
+}
+
+@Test("従来通知がオンのとき共通終了予定は従来間隔以上に制限する")
+func 共通終了予定の従来間隔制約() {
+    // Arrange
+    let interval = 240
+
+    // Act
+    let enabledOptions = EditablePlan.sharedNotificationEndOptions(legacyEnabled: true, intervalMinutes: interval)
+    let disabledOptions = EditablePlan.sharedNotificationEndOptions(legacyEnabled: false, intervalMinutes: interval)
+    let adjustedEnd = EditablePlan.normalizedEnd(30, intervalMinutes: interval)
+
+    // Assert
+    #expect(!enabledOptions.contains(30))
+    #expect(enabledOptions.contains(240))
+    #expect(disabledOptions.contains(30))
+    #expect(adjustedEnd == 240)
+}

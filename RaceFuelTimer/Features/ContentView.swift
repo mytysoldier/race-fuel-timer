@@ -6,20 +6,25 @@ struct EditablePlan: Equatable {
     var intervalMinutes: Int
     var notificationEndMinutes: Int
     var notificationMessage: String
+    var additionalSettings: [ReminderKind: ReminderSetting]
 
     init(savedPlan: SavedPlan) {
         let setting = savedPlan.fuel.isEnabled && !savedPlan.hydration.isEnabled
             ? savedPlan.fuel
             : savedPlan.hydration
+        additionalSettings = savedPlan.additionalSettings
         isReminderEnabled = setting.isEnabled
         intervalMinutes = Self.normalizedInterval(setting.repeatIntervalMinutes)
-        notificationEndMinutes = Self.normalizedEnd(savedPlan.notificationEndMinutes, intervalMinutes: intervalMinutes)
+        notificationEndMinutes = setting.isEnabled
+            ? Self.normalizedEnd(savedPlan.notificationEndMinutes, intervalMinutes: intervalMinutes)
+            : (ReminderPlan.allowedNotificationEndMinutes.contains(savedPlan.notificationEndMinutes) && savedPlan.notificationEndMinutes.isMultiple(of: 30) ? savedPlan.notificationEndMinutes : 240)
         let message = setting.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         notificationMessage = message.isEmpty ? Self.defaultMessage : message
     }
 
     init() {
-        isReminderEnabled = true
+        additionalSettings = [.gel: .init(isEnabled: true, firstReminderMinutes: 20, repeatIntervalMinutes: 20)]
+        isReminderEnabled = false
         intervalMinutes = 20
         notificationEndMinutes = 240
         notificationMessage = Self.defaultMessage
@@ -33,6 +38,11 @@ struct EditablePlan: Equatable {
     static func normalizedEnd(_ value: Int, intervalMinutes: Int) -> Int {
         let options = notificationEndOptions(intervalMinutes: intervalMinutes)
         return options.contains(value) ? value : options.first ?? 240
+    }
+
+    static func sharedNotificationEndOptions(legacyEnabled: Bool, intervalMinutes: Int) -> [Int] {
+        if legacyEnabled { return notificationEndOptions(intervalMinutes: intervalMinutes) }
+        return Array(stride(from: 30, through: 1440, by: 30))
     }
 
     static func notificationEndOptions(intervalMinutes: Int) -> [Int] {
@@ -92,7 +102,8 @@ struct ContentView: View {
                 displayName: notificationMessage(for: editablePlan)
             ),
             fuel: .init(isEnabled: false),
-            notificationEndMinutes: editablePlan.notificationEndMinutes
+            notificationEndMinutes: editablePlan.notificationEndMinutes,
+            additionalSettings: editablePlan.additionalSettings
         )
     }
 
@@ -109,7 +120,7 @@ struct ContentView: View {
     }
 
     private var savedPlan: SavedPlan? {
-        SavedPlan(selectedDistanceKilometers: 10, hydration: plan.hydration, fuel: plan.fuel, notificationEndMinutes: plan.notificationEndMinutes)
+        SavedPlan(selectedDistanceKilometers: 10, hydration: plan.hydration, fuel: plan.fuel, notificationEndMinutes: plan.notificationEndMinutes, additionalSettings: plan.additionalSettings)
     }
 
     var body: some View {
@@ -120,7 +131,34 @@ struct ContentView: View {
                     Text("補給ペースと、通知を止める予定を選んで始めよう。").foregroundStyle(.secondary)
                 }
 
-                GroupBox("補給リマインド") {
+                GroupBox("種類別の補給リマインド") {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach([ReminderKind.gel, .minerals, .caffeine], id: \.self) { kind in
+                            Toggle(kind.defaultDisplayName, isOn: Binding(
+                                get: { editablePlan.additionalSettings[kind]?.isEnabled ?? false },
+                                set: { enabled in
+                                    let interval = editablePlan.additionalSettings[kind]?.repeatIntervalMinutes ?? 20
+                                    editablePlan.additionalSettings[kind] = .init(isEnabled: enabled, firstReminderMinutes: interval, repeatIntervalMinutes: interval)
+                                }
+                            ))
+                            if editablePlan.additionalSettings[kind]?.isEnabled == true {
+                                Picker("通知間隔", selection: Binding(
+                                    get: { editablePlan.additionalSettings[kind]?.repeatIntervalMinutes ?? 20 },
+                                    set: { interval in editablePlan.additionalSettings[kind] = .init(isEnabled: true, firstReminderMinutes: interval, repeatIntervalMinutes: interval) }
+                                )) {
+                                    ForEach(Array(stride(from: 10, through: 240, by: 10)), id: \.self) { Text("\($0)分ごと").tag($0) }
+                                }
+                            }
+                        }
+                        Picker("通知を止める予定", selection: $editablePlan.notificationEndMinutes) {
+                            ForEach(EditablePlan.sharedNotificationEndOptions(legacyEnabled: editablePlan.isReminderEnabled, intervalMinutes: editablePlan.intervalMinutes), id: \.self) { Text("\(formattedDuration($0))後").tag($0) }
+                        }
+                        if let error = plan.validationErrors().first {
+                            Text(error.message).font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+                }
+                GroupBox("これまでの補給リマインド") {
                     VStack(alignment: .leading, spacing: 16) {
                         Toggle("補給を通知する", isOn: $editablePlan.isReminderEnabled)
                         if editablePlan.isReminderEnabled {
@@ -130,7 +168,7 @@ struct ContentView: View {
                             quickChoiceRow(values: quickNotificationEndOptions, selected: editablePlan.notificationEndMinutes, title: formattedDuration, onSelect: selectNotificationEnd)
                             Text(notificationSummary).font(.footnote).foregroundStyle(.secondary)
                         } else {
-                            Text("通知しません。タイマーだけを使えます。").font(.footnote).foregroundStyle(.secondary)
+                            Text("従来の補給通知はオフです。").font(.footnote).foregroundStyle(.secondary)
                         }
                         Button {
                             presentNotificationSettings()
@@ -158,6 +196,7 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom) {
             Button("このプランで開始") { startPlan() }
+                .disabled(!plan.validationErrors().isEmpty)
                 .buttonStyle(.borderedProminent).frame(maxWidth: .infinity).padding().background(.bar)
         }
         .toolbar {
@@ -166,6 +205,13 @@ struct ContentView: View {
                     Button("安全上の注意") { isSafetyInformationPresented = true }
                     Button("プライバシーとサポート") { isPrivacyInformationPresented = true }
                 }
+            }
+        }
+        .onChange(of: editablePlan.isReminderEnabled) { _, enabled in
+            if enabled && !notificationEndOptions.contains(editablePlan.notificationEndMinutes) {
+                editablePlan.notificationEndMinutes = EditablePlan.normalizedEnd(
+                    editablePlan.notificationEndMinutes, intervalMinutes: editablePlan.intervalMinutes
+                )
             }
         }
         .onChange(of: editablePlan.intervalMinutes) { _, _ in
@@ -289,12 +335,12 @@ struct ContentView: View {
 
     private func startPlan() {
         guard plan.validationErrors().isEmpty else { return }
-        guard editablePlan.isReminderEnabled else {
+        guard editablePlan.isReminderEnabled || editablePlan.additionalSettings.values.contains(where: \.isEnabled) else {
             onStart(plan, false)
             return
         }
         if hasChosenNotificationUsage {
-            onStart(plan, shouldUseNotifications && editablePlan.isReminderEnabled)
+            onStart(plan, shouldUseNotifications)
         } else {
             isNotificationExplanationPresented = true
         }
