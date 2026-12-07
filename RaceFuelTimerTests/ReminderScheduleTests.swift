@@ -593,3 +593,20 @@ func 終了予定より後の新しい通知を拒否する() {
     // Assert
     #expect(result == .failure(.firstReminderAfterEnd(.caffeine)))
 }
+
+@Test("従来通知がオンのとき共通終了予定は従来間隔以上に制限する")
+func 共通終了予定の従来間隔制約() {
+    // Arrange
+    let interval = 240
+
+    // Act
+    let enabledOptions = EditablePlan.sharedNotificationEndOptions(legacyEnabled: true, intervalMinutes: interval)
+    let disabledOptions = EditablePlan.sharedNotificationEndOptions(legacyEnabled: false, intervalMinutes: interval)
+    let adjustedEnd = EditablePlan.normalizedEnd(30, intervalMinutes: interval)
+
+    // Assert
+    #expect(!enabledOptions.contains(30))
+    #expect(enabledOptions.contains(240))
+    #expect(disabledOptions.contains(30))
+    #expect(adjustedEnd == 240)
+}

@@ -40,6 +40,11 @@ struct EditablePlan: Equatable {
         return options.contains(value) ? value : options.first ?? 240
     }
 
+    static func sharedNotificationEndOptions(legacyEnabled: Bool, intervalMinutes: Int) -> [Int] {
+        if legacyEnabled { return notificationEndOptions(intervalMinutes: intervalMinutes) }
+        return Array(stride(from: 30, through: 1440, by: 30))
+    }
+
     static func notificationEndOptions(intervalMinutes: Int) -> [Int] {
         Array(stride(from: 30, through: 1440, by: 30)).filter {
             $0 >= intervalMinutes && $0 / intervalMinutes <= ReminderPlan.maximumScheduledReminders
@@ -146,7 +151,7 @@ struct ContentView: View {
                             }
                         }
                         Picker("通知を止める予定", selection: $editablePlan.notificationEndMinutes) {
-                            ForEach(Array(stride(from: 30, through: 1440, by: 30)), id: \.self) { Text("\(formattedDuration($0))後").tag($0) }
+                            ForEach(EditablePlan.sharedNotificationEndOptions(legacyEnabled: editablePlan.isReminderEnabled, intervalMinutes: editablePlan.intervalMinutes), id: \.self) { Text("\(formattedDuration($0))後").tag($0) }
                         }
                         if let error = plan.validationErrors().first {
                             Text(error.message).font(.footnote).foregroundStyle(.red)
@@ -200,6 +205,13 @@ struct ContentView: View {
                     Button("安全上の注意") { isSafetyInformationPresented = true }
                     Button("プライバシーとサポート") { isPrivacyInformationPresented = true }
                 }
+            }
+        }
+        .onChange(of: editablePlan.isReminderEnabled) { _, enabled in
+            if enabled && !notificationEndOptions.contains(editablePlan.notificationEndMinutes) {
+                editablePlan.notificationEndMinutes = EditablePlan.normalizedEnd(
+                    editablePlan.notificationEndMinutes, intervalMinutes: editablePlan.intervalMinutes
+                )
             }
         }
         .onChange(of: editablePlan.intervalMinutes) { _, _ in
