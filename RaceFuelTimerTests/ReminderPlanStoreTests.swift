@@ -253,3 +253,37 @@ func 種類別設定の保存と復元() throws {
     // Assert
     #expect(restored == saved)
 }
+
+@Test("従来の保存設定から開始でき新しい種類は無効のまま保存される")
+func 従来設定の読み込みと開始() throws {
+    // Arrange
+    let defaults = makeTestDefaults()
+    let store = ReminderPlanStore(defaults: defaults)
+    defaults.set(Data("""
+        {"version":1,"selectedDistanceKilometers":10,"hydration":{"isEnabled":true,"firstReminderMinutes":30,"repeatIntervalMinutes":30,"displayName":"いつもの補給"},"fuel":{"isEnabled":false,"firstReminderMinutes":null,"repeatIntervalMinutes":null,"displayName":""},"notificationEndMinutes":120}
+        """.utf8), forKey: ReminderPlanStore.storageKey)
+
+    // Act
+    let loaded = try #require(store.load())
+    let editable = EditablePlan(savedPlan: loaded)
+    let plan = ReminderPlan(
+        hydration: .init(isEnabled: editable.isReminderEnabled, firstReminderMinutes: editable.intervalMinutes,
+                         repeatIntervalMinutes: editable.intervalMinutes, displayName: editable.notificationMessage),
+        fuel: .init(isEnabled: false), notificationEndMinutes: editable.notificationEndMinutes,
+        additionalSettings: editable.additionalSettings
+    )
+    let session = try Session(plan: plan, startedAt: Date(timeIntervalSince1970: 0))
+    store.save(loaded)
+    let restored = try #require(store.load())
+
+    // Assert
+    #expect(editable.isReminderEnabled)
+    #expect(editable.intervalMinutes == 30)
+    #expect(editable.notificationMessage == "いつもの補給")
+    #expect(editable.notificationEndMinutes == 120)
+    #expect([ReminderKind.gel, .minerals, .caffeine].allSatisfy { !plan.setting(for: $0).isEnabled })
+    let reminders = try plan.schedule().get()
+    #expect(reminders.map(\.trigger.minutes) == [30, 60, 90, 120])
+    #expect(session.recordingTarget(at: Date(timeIntervalSince1970: 0)) != nil)
+    #expect(restored == loaded)
+}
