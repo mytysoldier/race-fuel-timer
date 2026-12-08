@@ -354,6 +354,64 @@ private final class 記録通知センター: NotificationCenterClient {
     }
 }
 
+@Test("種類別の通知を異なる間隔と本文で予約しオフの種類は予約しない")
+@MainActor
+func 種類別通知の予約内容() async throws {
+    // Arrange
+    let center = 記録通知センター()
+    let scheduler = LocalNotificationScheduler(center: center)
+    let plan = ReminderPlan(
+        hydration: .init(isEnabled: false), fuel: .init(isEnabled: false), notificationEndMinutes: 60,
+        additionalSettings: [
+            .gel: .init(isEnabled: true, firstReminderMinutes: 10, repeatIntervalMinutes: 10),
+            .minerals: .init(isEnabled: true, firstReminderMinutes: 20, repeatIntervalMinutes: 20),
+            .caffeine: .init(isEnabled: false, firstReminderMinutes: 30, repeatIntervalMinutes: 30)
+        ]
+    )
+    let session = try Session(plan: plan)
+    let operation = scheduler.beginNotificationOperation()
+
+    // Act
+    await scheduler.requestAuthorizationAndSchedule(for: session, operationID: operation)
+
+    // Assert
+    let requests = Array(center.requests.values)
+    #expect(requests.count == 9)
+    let gel = requests.filter { $0.identifier.contains("-gel-") }
+    let minerals = requests.filter { $0.identifier.contains("-minerals-") }
+    #expect(gel.count == 6)
+    #expect(minerals.count == 3)
+    #expect(gel.allSatisfy { $0.content.body == "ジェルの時間です" })
+    #expect(minerals.allSatisfy { $0.content.body == "塩分・ミネラルの時間です" })
+    #expect(!requests.contains { $0.identifier.contains("-caffeine-") })
+    let gelFirst = try #require(gel.first { $0.identifier.hasPrefix("reminder-10-gel-") })
+    let mineralFirst = try #require(minerals.first { $0.identifier.hasPrefix("reminder-20-minerals-") })
+    let gelInterval = try #require((gelFirst.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval)
+    let mineralInterval = try #require((mineralFirst.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval)
+    #expect(gelInterval > 590 && gelInterval <= 600)
+    #expect(mineralInterval > 1190 && mineralInterval <= 1200)
+}
+
+@Test("カフェインのみオンならカフェインの本文で通知を予約する")
+@MainActor
+func カフェインのみの通知予約() async throws {
+    // Arrange
+    let center = 記録通知センター()
+    let scheduler = LocalNotificationScheduler(center: center)
+    let session = try Session(plan: ReminderPlan(
+        hydration: .init(isEnabled: false), fuel: .init(isEnabled: false), notificationEndMinutes: 30,
+        additionalSettings: [.caffeine: .init(isEnabled: true, firstReminderMinutes: 10, repeatIntervalMinutes: 10)]
+    ))
+    let operation = scheduler.beginNotificationOperation()
+
+    // Act
+    await scheduler.requestAuthorizationAndSchedule(for: session, operationID: operation)
+
+    // Assert
+    #expect(center.requests.count == 3)
+    #expect(center.requests.values.allSatisfy { $0.identifier.contains("-caffeine-") && $0.content.body == "カフェインの時間です" })
+}
+
 @Test("通知追加中の記録取消は追加完了後も対象通知を残さず後続時刻を保つ")
 @MainActor
 func 通知追加中の記録取消は追加完了後も対象通知を残さず後続時刻を保つ() async throws {
