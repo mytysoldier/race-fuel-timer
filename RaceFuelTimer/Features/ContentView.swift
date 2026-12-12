@@ -403,6 +403,9 @@ private struct NotificationSettingsEditor: View {
                     .foregroundStyle(.secondary)
                 Button("設定を初期化", role: .destructive) { isResetConfirmationPresented = true }
             }
+            Section {
+                Link("大会の補給計画を立てる → Running Race Mate", destination: URL(string: "https://apps.apple.com/jp/app/running-race-mate/id6790132508")!)
+            }
         }
         .onChange(of: draft.editablePlan.intervalMinutes) { _, _ in
             if !draftNotificationEndOptions.contains(draft.editablePlan.notificationEndMinutes) {
