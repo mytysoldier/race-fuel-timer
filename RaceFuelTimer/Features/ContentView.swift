@@ -64,6 +64,7 @@ struct ContentView: View {
     private static let quickEndMinutes = [120, 240, 360, 480]
 
     let onStart: (ReminderPlan, Bool) -> Void
+    @Binding private var showsEarlyFuelingNote: Bool
     private let planStore: ReminderPlanStore
     @State private var editablePlan: EditablePlan
     @State private var notificationSettingsDraft = NotificationSettingsDraft(
@@ -81,7 +82,8 @@ struct ContentView: View {
     @AppStorage("hasChosenNotificationUsage") private var hasChosenNotificationUsage = false
     @AppStorage("shouldUseNotifications") private var shouldUseNotifications = true
 
-    init(onStart: @escaping (ReminderPlan, Bool) -> Void = { _, _ in }, planStore: ReminderPlanStore = .init()) {
+    init(showsEarlyFuelingNote: Binding<Bool>, planStore: ReminderPlanStore = .init(), onStart: @escaping (ReminderPlan, Bool) -> Void) {
+        _showsEarlyFuelingNote = showsEarlyFuelingNote
         self.onStart = onStart
         self.planStore = planStore
         let result = planStore.loadWithRecoveryStatus()
@@ -183,6 +185,10 @@ struct ContentView: View {
                         .buttonStyle(.bordered)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                }
+
+                GroupBox {
+                    Toggle("走行中に補給の確認メモを表示", isOn: $showsEarlyFuelingNote)
                 }
 
                 if didRecoverSavedPlan {
