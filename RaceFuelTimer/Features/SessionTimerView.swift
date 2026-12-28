@@ -4,6 +4,7 @@ struct SessionTimerView: View {
     let session: Session
     let notificationAuthorization: LocalNotificationAuthorization
     let liveActivityUnavailable: Bool
+    let showsEarlyFuelingNote: Bool
     let onSessionChange: (Session) -> Void
     let onRecord: (String, IntakeResult) -> Void
     let onPause: () -> Void
@@ -37,6 +38,15 @@ struct SessionTimerView: View {
                     }
 
                     nextReminderSection(nextReminders, at: context.date)
+
+                    if showsEarlyFuelingNote {
+                        GroupBox("前半を飛ばしすぎたと感じたら") {
+                            Text("早めに、ジェルや塩分・ミネラルの補給予定を確認しましょう。")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
 
                     recordingSection(at: context.date)
 

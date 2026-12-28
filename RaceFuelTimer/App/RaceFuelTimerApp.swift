@@ -8,6 +8,7 @@ struct RaceFuelTimerApp: App {
     @State private var historySaveFailed = false
     private let historyStore = SessionHistoryStore()
     @State private var notificationsAreEnabledForCurrentSession = false
+    @AppStorage("showsEarlyFuelingNote") private var showsEarlyFuelingNote = false
     @StateObject private var liveActivity = SessionLiveActivityController()
     @StateObject private var notificationScheduler = LocalNotificationScheduler()
 
@@ -31,6 +32,7 @@ struct RaceFuelTimerApp: App {
                         session: currentSession,
                         notificationAuthorization: notificationScheduler.authorization,
                         liveActivityUnavailable: liveActivity.status == .unavailable,
+                        showsEarlyFuelingNote: showsEarlyFuelingNote,
                         onSessionChange: { session = $0 },
                         onRecord: { reminderID, result in
                             guard var updatedSession = session,
@@ -59,7 +61,7 @@ struct RaceFuelTimerApp: App {
                     }
                 } else {
                     HomeView {
-                        ContentView { plan, shouldRequestNotificationPermission in
+                        ContentView(showsEarlyFuelingNote: $showsEarlyFuelingNote) { plan, shouldRequestNotificationPermission in
                             guard let newSession = try? Session(plan: plan) else { return }
                             session = newSession
                             notificationsAreEnabledForCurrentSession = shouldRequestNotificationPermission
