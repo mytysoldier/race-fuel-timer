@@ -116,6 +116,8 @@ private struct HomeView<TimerContent: View>: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("ヘルスケアのルート付きランから作品を作れます。")
                             .font(.subheadline)
+                        NavigationLink("GPSなしで絵はがきを作る") { RunPostcardView() }
+                            .buttonStyle(.borderedProminent)
                         NavigationLink("ルートアートを作る") { RouteArtView() }
                             .buttonStyle(.borderedProminent)
                         NavigationLink("保存した作品を見る") { ProbeSavedArtworks() }
