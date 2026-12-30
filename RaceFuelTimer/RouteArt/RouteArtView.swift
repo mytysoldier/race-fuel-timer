@@ -659,3 +659,178 @@ private struct SceneryBackground: View {
         }
     }
 }
+
+
+// GPS・HealthKitに依存しない、手入力の絵はがき。
+enum RunPostcardInput {
+    static func distance(_ text: String) -> Double? {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        let parts = normalized.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count),
+              parts.allSatisfy({ $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }),
+              parts.count == 1 || parts[1].count <= 2,
+              let value = Double(normalized),
+              value.isFinite, value >= 0.01, value <= 1000 else { return nil }
+        return value
+    }
+
+    static func noteIsValid(_ text: String) -> Bool {
+        text.count <= 24 && text.rangeOfCharacter(from: .newlines) == nil
+    }
+
+    static func duration(_ text: String) -> Int? {
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2 || parts.count == 3,
+              parts.allSatisfy({ !$0.isEmpty && $0.count <= 4 && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }) else { return nil }
+        let values = parts.compactMap { Int($0) }
+        guard values.count == parts.count, let seconds = values.last, seconds < 60 else { return nil }
+        if values.count == 3 && values[1] >= 60 { return nil }
+        let total = values.count == 3 ? values[0] * 3600 + values[1] * 60 + seconds : values[0] * 60 + seconds
+        return total > 0 && total <= 24 * 3600 ? total : nil
+    }
+}
+
+struct RunPostcardView: View {
+    @State private var date = Date()
+    @State private var distance = ""
+    @State private var duration = ""
+    @State private var note = ""
+    @State private var scene = "山"
+    @State private var isDemo = false
+    @State private var message = ""
+    @State private var sharing: ShareImage?
+    private let scenes = ["山", "森", "夕暮れ"]
+
+    private var distanceValue: Double? { RunPostcardInput.distance(distance) }
+    private var durationValue: Int? { RunPostcardInput.duration(duration) }
+    private var valid: Bool { distanceValue != nil && durationValue != nil && RunPostcardInput.noteIsValid(note) }
+    private var asset: String {
+        switch scene {
+        case "山": return "RouteSceneryCoast"
+        case "森": return "RouteSceneryForest"
+        default: return "RouteScenerySunset"
+        }
+    }
+    private var durationLabel: String {
+        guard let seconds = durationValue else { return "--:--" }
+        return seconds >= 3600
+            ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            : String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+    private var card: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .bottomLeading) {
+                Color.black
+                Image(asset).resizable().scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.90)], startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 8) {
+                    if isDemo {
+                        Text("SAMPLE / 架空の記録").font(.caption.bold())
+                    }
+                    Text(date.formatted(date: .abbreviated, time: .omitted)).font(.caption)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(distanceValue.map { $0.formatted(.number.precision(.fractionLength(0...2))) + " km" } ?? "-- km")
+                        Text(durationLabel)
+                    }.font(.title2.bold()).monospacedDigit()
+                        .minimumScaleFactor(0.5).lineLimit(1)
+                    if !note.isEmpty {
+                        Text(note).font(.subheadline).lineLimit(1).minimumScaleFactor(0.25)
+                    }
+                    Text("背景はイメージ / Illustrative scenery").font(.caption2)
+                    Text("ランの足あと  •  RUN POSTCARD").font(.caption2.bold())
+                }
+                .foregroundStyle(.white)
+                .padding(20)
+            }.clipped()
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("GPSなしで、走った日の思い出を景色と一緒に残そう。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                card.environment(\.dynamicTypeSize, .medium)
+                    .aspectRatio(4.0 / 5.0, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                Text("背景はイメージです。実際に走った場所やルートを表しません。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Picker("景色", selection: $scene) {
+                    ForEach(scenes, id: \.self) { Text($0).tag($0) }
+                }.pickerStyle(.segmented)
+                DatePicker("走った日", selection: $date, displayedComponents: .date)
+                TextField("距離（km）", text: $distance).keyboardType(.decimalPad)
+                    .textFieldStyle(.roundedBorder)
+                TextField("タイム（例 45:30、1:30:00）", text: $duration)
+                    .keyboardType(.numbersAndPunctuation).textFieldStyle(.roundedBorder)
+                TextField("一言（任意、24文字まで）", text: $note)
+                    .textFieldStyle(.roundedBorder)
+                Text("一言は改行なしの24文字まで。画像では1行に収まるよう縮小します。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !valid {
+                    Text("距離は0.01〜1000 km（小数2桁まで）、タイムは分:秒 または 時:分:秒で入力してください。一言は改行なしの24文字までです。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if isDemo {
+                    Button("自分の記録に戻す") {
+                        isDemo = false; date = .now; distance = ""; duration = ""; note = ""; message = ""
+                    }
+                    Text("架空のサンプルです。画像にもSAMPLEと表示されます。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Button("架空のサンプルを見る") {
+                        isDemo = true; date = .now; distance = "5"; duration = "28:30"; note = "朝の空気が気持ちよかった"; message = ""
+                    }.disabled(!distance.isEmpty || !duration.isEmpty || !note.isEmpty)
+                }
+                Button("作品をアプリ内に保存") { save() }
+                    .buttonStyle(.borderedProminent).disabled(!valid)
+                Button("画像を共有") {
+                    guard let image = render() else { message = "画像を作成できませんでした"; return }
+                    sharing = ShareImage(image: image)
+                }.buttonStyle(.bordered).disabled(!valid)
+                if !message.isEmpty { Text(message).font(.caption) }
+                NavigationLink("保存した作品を見る") { ProbeSavedArtworks() }
+            }.padding()
+        }
+        .navigationTitle("ランの絵はがき")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $sharing) { item in
+            PostcardShareSheet(image: item.image)
+        }
+    }
+
+    @MainActor private func render() -> UIImage? {
+        guard valid else { return nil }
+        let renderer = ImageRenderer(content: card.frame(width: 360, height: 450).environment(\.dynamicTypeSize, .medium))
+        renderer.scale = 3
+        return renderer.uiImage
+    }
+
+    @MainActor private func save() {
+        guard let data = render()?.pngData() else { message = "画像を作成できませんでした"; return }
+        do {
+            let directory = try ProbeSavedArtworks.directory()
+            try ProbeArtworkLibrary.prepareDirectory(directory)
+            try data.write(to: directory.appendingPathComponent("\(UUID().uuidString).png"), options: .atomic)
+            message = "作品を保存しました"
+        } catch {
+            message = "作品を保存できませんでした"
+        }
+    }
+
+    private struct ShareImage: Identifiable {
+        let id = UUID()
+        let image: UIImage
+    }
+}
+
+private struct PostcardShareSheet: UIViewControllerRepresentable {
+    let image: UIImage
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [image], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}

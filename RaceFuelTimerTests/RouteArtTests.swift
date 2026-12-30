@@ -377,3 +377,43 @@ private func 位置(_ longitude: Double, 秒: TimeInterval, 精度: Double = 5) 
     #expect(connectedLines > 0)
     #expect(separatedLines > 0)
 }
+
+
+@Test func 絵はがきの距離は正の有限値のみ受け入れる() {
+    // Arrange / Act
+    let valid = RunPostcardInput.distance("5.2")
+    // Assert
+    #expect(valid == 5.2)
+    #expect(RunPostcardInput.distance("0.01") == 0.01)
+    #expect(RunPostcardInput.distance("5,20") == 5.2)
+    #expect(RunPostcardInput.distance("0.001") == nil)
+    #expect(RunPostcardInput.distance("1.234") == nil)
+    #expect(RunPostcardInput.distance("1e2") == nil)
+    #expect(RunPostcardInput.distance("") == nil)
+    #expect(RunPostcardInput.distance("0") == nil)
+    #expect(RunPostcardInput.distance("nan") == nil)
+    #expect(RunPostcardInput.distance("-1") == nil)
+}
+
+@Test func 絵はがきのタイムはコロン区切りの正しい時間を受け入れる() {
+    // Arrange / Act
+    let minutes = RunPostcardInput.duration("28:30")
+    let hours = RunPostcardInput.duration("1:02:03")
+    // Assert
+    #expect(minutes == 1710)
+    #expect(hours == 3723)
+    #expect(RunPostcardInput.duration("0:00") == nil)
+    #expect(RunPostcardInput.duration("1:60:00") == nil)
+    #expect(RunPostcardInput.duration("10:99") == nil)
+    #expect(RunPostcardInput.duration("9999999:01") == nil)
+}
+
+@Test func 絵はがきの一言は24文字までで改行しない() {
+    // Arrange / Act
+    let limit = String(repeating: "走", count: 24)
+    // Assert
+    #expect(RunPostcardInput.noteIsValid(""))
+    #expect(RunPostcardInput.noteIsValid(limit))
+    #expect(!RunPostcardInput.noteIsValid(limit + "る"))
+    #expect(!RunPostcardInput.noteIsValid("朝\nラン"))
+}
