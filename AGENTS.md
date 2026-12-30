@@ -56,3 +56,6 @@ Single Source of Truth は GitHub とする。
 
 - テストケース名は日本語で、検証対象と期待結果が分かる名前にする。
 
+- 新規のユニットテストは Swift Testing（`import Testing`、`@Test`、`#expect`）を使用し、XCTestは追加しない
+
+コミット・pushの前に、少なくとも `make lint` と `make typecheck` を実行し、両方が成功していることを確認する。Issueでテストやビルドが求められる場合は、それらも関連する環境で実行して結果を報告する。
