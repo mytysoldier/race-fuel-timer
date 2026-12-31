@@ -22,6 +22,11 @@ enum ProbeArtworkLibrary {
         }.map(\.url)
     }
 
+    static func latestThumbnail(in directory: URL) -> CGImage? {
+        guard let latest = try? images(in: directory).first else { return nil }
+        return thumbnail(at: latest, maxPixelSize: 600)
+    }
+
     static func thumbnail(at url: URL, maxPixelSize: Int = 900) -> CGImage? {
         guard maxPixelSize > 0, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [

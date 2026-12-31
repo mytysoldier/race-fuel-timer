@@ -395,17 +395,98 @@ private func 位置(_ longitude: Double, 秒: TimeInterval, 精度: Double = 5) 
     #expect(RunPostcardInput.distance("-1") == nil)
 }
 
-@Test func 絵はがきのタイムはコロン区切りの正しい時間を受け入れる() {
-    // Arrange / Act
-    let minutes = RunPostcardInput.duration("28:30")
-    let hours = RunPostcardInput.duration("1:02:03")
-    // Assert
-    #expect(minutes == 1710)
-    #expect(hours == 3723)
-    #expect(RunPostcardInput.duration("0:00") == nil)
-    #expect(RunPostcardInput.duration("1:60:00") == nil)
-    #expect(RunPostcardInput.duration("10:99") == nil)
-    #expect(RunPostcardInput.duration("9999999:01") == nil)
+@Test func 絵はがきのタイムは任意で入力した精度だけを表示する() {
+    let absent = RunPostcardInput.duration(hours: "", minutes: "", seconds: "")
+    let minutes = RunPostcardInput.duration(hours: "", minutes: "45", seconds: "")
+    let hours = RunPostcardInput.duration(hours: "1", minutes: "30", seconds: "")
+    let exact = RunPostcardInput.duration(hours: "1", minutes: "30", seconds: "00")
+    #expect(absent.isValid && absent.label(japanese: true) == nil)
+    #expect(minutes.label(japanese: true) == "45分")
+    #expect(minutes.label(japanese: false) == "45 min")
+    #expect(hours.label(japanese: true) == "1時間30分")
+    #expect(hours.label(japanese: false) == "1 hr 30 min")
+    #expect(exact.label(japanese: true) == "1:30:00")
+    #expect(RunPostcardInput.duration(hours: "", minutes: "", seconds: "30").label(japanese: true) == "0:30")
+}
+
+@Test func 絵はがきのタイムは不正値と24時間超を拒否する() {
+    for (h, m, s) in [("", "0", ""), ("1", "60", ""), ("", "3", "60"), ("24", "1", ""), ("25", "", ""), ("1a", "2", ""), ("0", "0", "0"), ("", "-1", "")] {
+        #expect(!RunPostcardInput.duration(hours: h, minutes: m, seconds: s).isValid)
+    }
+    #expect(RunPostcardInput.duration(hours: "24", minutes: "", seconds: "").isValid)
+}
+
+@Test func 背景の取得失敗や古い写真要求は選択済み背景を上書きしない() {
+    var background = RunPostcardBackground()
+    let original = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 10)).image { _ in UIColor.white.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: 20, height: 10)) }
+    let first = background.beginPhoto()
+    let firstApplied = background.completePhoto(first, image: original)
+    #expect(firstApplied)
+    let failed = background.beginPhoto()
+    let failedApplied = background.completePhoto(failed, image: nil)
+    #expect(failedApplied)
+    #expect(background.photo === original)
+    let stale = background.beginPhoto()
+    background.select(.sunset)
+    let staleApplied = background.completePhoto(stale, image: original)
+    #expect(!staleApplied)
+    #expect(background.photo == nil && background.scene == .sunset && !background.isLoading)
+    let older = background.beginPhoto()
+    let newer = background.beginPhoto()
+    let olderApplied = background.completePhoto(older, image: original)
+    #expect(!olderApplied)
+    #expect(background.isLoading)
+    let newerApplied = background.completePhoto(newer, image: original)
+    #expect(newerApplied)
+    #expect(background.photo === original && !background.isLoading)
+}
+
+@Test @MainActor func 絵はがきの合成画像は元写真の位置情報を含まない() throws {
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 80)).image { _ in UIColor.white.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: 40, height: 80)) }
+    let data = NSMutableData()
+    let jpeg = try #require(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
+    CGImageDestinationAddImage(jpeg, try #require(image.cgImage), [kCGImagePropertyGPSDictionary: [
+        kCGImagePropertyGPSLatitude: 35.0, kCGImagePropertyGPSLatitudeRef: "N",
+        kCGImagePropertyGPSLongitude: 139.0, kCGImagePropertyGPSLongitudeRef: "E"
+    ], kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: "private-original-marker"]] as CFDictionary)
+    #expect(CGImageDestinationFinalize(jpeg))
+    let original = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let originalProperties = try #require(CGImageSourceCopyPropertiesAtIndex(original, 0, nil) as? [CFString: Any])
+    #expect(originalProperties[kCGImagePropertyGPSDictionary] != nil)
+    let originalExif = originalProperties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+    #expect(originalExif?[kCGImagePropertyExifUserComment] as? String == "private-original-marker")
+    var background = RunPostcardBackground()
+    let id = background.beginPhoto()
+    let photoApplied = background.completePhoto(id, image: try #require(RouteArtView.backgroundImage(from: data as Data)))
+    #expect(photoApplied)
+    let card = RunPostcardCard(background: background, date: Date(), distance: "5 km", duration: nil, note: "", isDemo: false, japanese: true)
+    let png = try #require(card.render()?.pngData())
+    let result = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+    let resultProperties = try #require(CGImageSourceCopyPropertiesAtIndex(result, 0, nil) as? [CFString: Any])
+    #expect(resultProperties[kCGImagePropertyGPSDictionary] == nil)
+    // ImageRenderer/UIImage writes its own technical EXIF (pixel dimensions/color space).
+    // The source JPEG's GPS and user comment must not be copied.
+    let resultExif = resultProperties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+    #expect(resultExif?[kCGImagePropertyExifUserComment] == nil)
+    #expect(resultProperties[kCGImagePropertyPixelWidth] as? Int == 1080)
+    #expect(resultProperties[kCGImagePropertyPixelHeight] as? Int == 1350)
+}
+
+@Test func ホーム用作品は未保存と壊れた最新画像で作例に戻る() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(ProbeArtworkLibrary.latestThumbnail(in: directory) == nil)
+    let first = directory.appendingPathComponent("old.png")
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10)).image { _ in UIColor.black.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: 10, height: 10)) }
+    try #require(image.pngData()).write(to: first)
+    #expect(ProbeArtworkLibrary.latestThumbnail(in: directory) != nil)
+    let invalid = directory.appendingPathComponent("broken.png")
+    try Data("not PNG".utf8).write(to: invalid)
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(1)], ofItemAtPath: invalid.path)
+    #expect(ProbeArtworkLibrary.latestThumbnail(in: directory) == nil)
+    try FileManager.default.removeItem(at: invalid)
+    #expect(ProbeArtworkLibrary.latestThumbnail(in: directory) != nil)
 }
 
 @Test func 絵はがきの一言は24文字までで改行しない() {
