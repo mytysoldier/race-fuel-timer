@@ -678,67 +678,122 @@ enum RunPostcardInput {
         text.count <= 24 && text.rangeOfCharacter(from: .newlines) == nil
     }
 
-    static func duration(_ text: String) -> Int? {
-        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 2 || parts.count == 3,
-              parts.allSatisfy({ !$0.isEmpty && $0.count <= 4 && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }) else { return nil }
-        let values = parts.compactMap { Int($0) }
-        guard values.count == parts.count, let seconds = values.last, seconds < 60 else { return nil }
-        if values.count == 3 && values[1] >= 60 { return nil }
-        let total = values.count == 3 ? values[0] * 3600 + values[1] * 60 + seconds : values[0] * 60 + seconds
-        return total > 0 && total <= 24 * 3600 ? total : nil
+    enum Duration: Equatable {
+        case absent
+        case invalid
+        case value(hours: Int, minutes: Int, seconds: Int?)
+
+        var isValid: Bool { self != .invalid }
+
+        func label(japanese: Bool) -> String? {
+            guard case .value(let hours, let minutes, let seconds) = self else { return nil }
+            if let seconds {
+                return hours > 0
+                    ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+                    : String(format: "%d:%02d", minutes, seconds)
+            }
+            if japanese {
+                return hours > 0 ? "\(hours)時間" + (minutes > 0 ? "\(minutes)分" : "") : "\(minutes)分"
+            }
+            return hours > 0 ? "\(hours) hr" + (minutes > 0 ? " \(minutes) min" : "") : "\(minutes) min"
+        }
+    }
+
+    static func duration(hours: String, minutes: String, seconds: String) -> Duration {
+        let fields = [hours, minutes, seconds].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if fields.allSatisfy(\.isEmpty) { return .absent }
+        guard fields.allSatisfy({ $0.isEmpty || ($0.count <= 2 && $0.allSatisfy { $0.isASCII && $0.isNumber }) }) else {
+            return .invalid
+        }
+        let h = Int(fields[0]) ?? 0
+        let m = Int(fields[1]) ?? 0
+        let sec = fields[2].isEmpty ? nil : Int(fields[2])
+        guard h <= 24, m < 60, (sec ?? 0) < 60 else { return .invalid }
+        let total = h * 3600 + m * 60 + (sec ?? 0)
+        guard total > 0, total <= 86400 else { return .invalid }
+        return .value(hours: h, minutes: m, seconds: sec)
     }
 }
 
-struct RunPostcardView: View {
-    @State private var date = Date()
-    @State private var distance = ""
-    @State private var duration = ""
-    @State private var note = ""
-    @State private var scene = "山"
-    @State private var isDemo = false
-    @State private var message = ""
-    @State private var sharing: ShareImage?
-    private let scenes = ["山", "森", "夕暮れ"]
+enum RunPostcardScene: String, CaseIterable {
+    case coast = "RouteSceneryCoast"
+    case forest = "RouteSceneryForest"
+    case sunset = "RouteScenerySunset"
 
-    private var distanceValue: Double? { RunPostcardInput.distance(distance) }
-    private var durationValue: Int? { RunPostcardInput.duration(duration) }
-    private var valid: Bool { distanceValue != nil && durationValue != nil && RunPostcardInput.noteIsValid(note) }
-    private var asset: String {
-        switch scene {
-        case "山": return "RouteSceneryCoast"
-        case "森": return "RouteSceneryForest"
-        default: return "RouteScenerySunset"
+    func title(japanese: Bool) -> String {
+        switch self {
+        case .coast: return japanese ? "山" : "Mountains"
+        case .forest: return japanese ? "森" : "Forest"
+        case .sunset: return japanese ? "夕暮れ" : "Sunset"
         }
     }
-    private var durationLabel: String {
-        guard let seconds = durationValue else { return "--:--" }
-        return seconds >= 3600
-            ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-            : String(format: "%d:%02d", seconds / 60, seconds % 60)
+}
+
+// The selected photograph exists only in this editor's memory.
+struct RunPostcardBackground {
+    private(set) var scene: RunPostcardScene = .coast
+    private(set) var photo: UIImage?
+    private(set) var request: UUID?
+    var isLoading: Bool { request != nil }
+
+    mutating func beginPhoto() -> UUID {
+        let id = UUID()
+        request = id
+        return id
     }
-    private var card: some View {
+
+    @discardableResult mutating func completePhoto(_ id: UUID, image: UIImage?) -> Bool {
+        guard request == id else { return false }
+        request = nil
+        if let image { photo = image }
+        return true
+    }
+
+    mutating func select(_ scene: RunPostcardScene) {
+        request = nil
+        photo = nil
+        self.scene = scene
+    }
+}
+
+struct RunPostcardCard: View {
+    let background: RunPostcardBackground
+    let date: Date
+    let distance: String
+    let duration: String?
+    let note: String
+    let isDemo: Bool
+    let japanese: Bool
+
+    var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottomLeading) {
                 Color.black
-                Image(asset).resizable().scaledToFill()
-                    .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                LinearGradient(colors: [.clear, .black.opacity(0.90)], startPoint: .center, endPoint: .bottom)
+                Group {
+                    if let photo = background.photo {
+                        Image(uiImage: photo).resizable().scaledToFill()
+                    } else {
+                        Image(background.scene.rawValue).resizable().scaledToFill()
+                    }
+                }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.94)], startPoint: .center, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 8) {
                     if isDemo {
-                        Text("SAMPLE / 架空の記録").font(.caption.bold())
+                        Text(japanese ? "SAMPLE / 架空の記録" : "SAMPLE / Fictional run").font(.caption.bold())
                     }
                     Text(date.formatted(date: .abbreviated, time: .omitted)).font(.caption)
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(distanceValue.map { $0.formatted(.number.precision(.fractionLength(0...2))) + " km" } ?? "-- km")
-                        Text(durationLabel)
+                        Text(distance)
+                        if let duration { Text(duration) }
                     }.font(.title2.bold()).monospacedDigit()
                         .minimumScaleFactor(0.5).lineLimit(1)
                     if !note.isEmpty {
                         Text(note).font(.subheadline).lineLimit(1).minimumScaleFactor(0.25)
                     }
-                    Text("背景はイメージ / Illustrative scenery").font(.caption2)
-                    Text("ランの足あと  •  RUN POSTCARD").font(.caption2.bold())
+                    if background.photo == nil {
+                        Text(japanese ? "背景はイメージ" : "Illustrative scenery").font(.caption2)
+                    }
+                    Text("RUN POSTCARD • " + (japanese ? "ランの足あと" : "Running Footprints")).font(.caption2.bold())
                 }
                 .foregroundStyle(.white)
                 .padding(20)
@@ -746,76 +801,177 @@ struct RunPostcardView: View {
         }
     }
 
+    @MainActor func render() -> UIImage? {
+        let renderer = ImageRenderer(content: self.frame(width: 360, height: 450).environment(\.dynamicTypeSize, .medium))
+        renderer.scale = 3
+        return renderer.uiImage
+    }
+}
+
+struct RunPostcardView: View {
+    @Environment(\.locale) private var locale
+    @State private var date = Date()
+    @State private var distance = ""
+    @State private var hours = ""
+    @State private var minutes = ""
+    @State private var seconds = ""
+    @State private var note = ""
+    @State private var background = RunPostcardBackground()
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var photoFailed = false
+    @State private var isDemo = false
+    @State private var message = ""
+    @State private var sharing: ShareImage?
+
+    private var japanese: Bool { locale.language.languageCode?.identifier == "ja" }
+    private func tr(_ ja: String, _ en: String) -> String { japanese ? ja : en }
+    private var distanceValue: Double? { RunPostcardInput.distance(distance) }
+    private var durationValue: RunPostcardInput.Duration { RunPostcardInput.duration(hours: hours, minutes: minutes, seconds: seconds) }
+    private var valid: Bool { distanceValue != nil && durationValue.isValid && RunPostcardInput.noteIsValid(note) && !background.isLoading }
+    private var card: RunPostcardCard {
+        RunPostcardCard(background: background, date: date,
+                       distance: distanceValue.map { $0.formatted(.number.precision(.fractionLength(0...2))) + " km" } ?? "-- km",
+                       duration: durationValue.label(japanese: japanese), note: note, isDemo: isDemo, japanese: japanese)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("GPSなしで、走った日の思い出を景色と一緒に残そう。")
+                Text(tr("走った日の思い出を、好きな景色や写真と一緒に残そう。", "Keep a running memory with a favorite scene or photo."))
                     .font(.subheadline).foregroundStyle(.secondary)
                 card.environment(\.dynamicTypeSize, .medium)
                     .aspectRatio(4.0 / 5.0, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
-                Text("背景はイメージです。実際に走った場所やルートを表しません。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Picker("景色", selection: $scene) {
-                    ForEach(scenes, id: \.self) { Text($0).tag($0) }
-                }.pickerStyle(.segmented)
-                DatePicker("走った日", selection: $date, displayedComponents: .date)
-                TextField("距離（km）", text: $distance).keyboardType(.decimalPad)
+                Text(tr("背景", "Background")).font(.headline)
+                HStack {
+                    ForEach(RunPostcardScene.allCases, id: \.self) { scene in
+                        Button {
+                            background.select(scene)
+                            selectedPhoto = nil
+                            photoFailed = false
+                        } label: {
+                            VStack(spacing: 4) {
+                                GeometryReader { geo in
+                                    Image(scene.rawValue).resizable().scaledToFill()
+                                        .frame(width: geo.size.width, height: geo.size.height).clipped()
+                                }.frame(height: 48)
+                                    .overlay(alignment: .topTrailing) {
+                                        if background.photo == nil && background.scene == scene {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.white, Color.accentColor)
+                                        }
+                                    }
+                                Text(scene.title(japanese: japanese)).font(.caption)
+                            }.frame(maxWidth: .infinity)
+                        }.buttonStyle(.plain)
+                         .accessibilityAddTraits(background.photo == nil && background.scene == scene ? .isSelected : [])
+                    }
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        VStack(spacing: 4) {
+                            if let photo = background.photo {
+                                GeometryReader { geo in
+                                    Image(uiImage: photo).resizable().scaledToFill()
+                                        .frame(width: geo.size.width, height: geo.size.height).clipped()
+                                }.frame(height: 48)
+                                    .overlay(alignment: .topTrailing) {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Color.accentColor)
+                                    }
+                            } else {
+                                Image(systemName: "photo.badge.plus").font(.title2).frame(height: 48)
+                            }
+                            Text(tr("写真", "Photo")).font(.caption)
+                        }.frame(maxWidth: .infinity)
+                    }.buttonStyle(.plain)
+                     .accessibilityLabel(tr("自分の写真を選ぶ", "Choose your photo"))
+                     .accessibilityAddTraits(background.photo != nil ? .isSelected : [])
+                }
+                if background.isLoading { ProgressView(tr("写真を読み込み中", "Loading photo")) }
+                if photoFailed {
+                    Text(tr("写真を読み込めませんでした。別の写真をお試しください。", "Could not load the photo. Try another one."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if background.photo == nil {
+                    Text(tr("背景はイメージです。実際に走った場所やルートを表しません。", "The scene is illustrative, not your actual route or location."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                DatePicker(tr("走った日", "Run date"), selection: $date, displayedComponents: .date)
+                TextField(tr("距離（km）", "Distance (km)"), text: $distance).keyboardType(.decimalPad)
                     .textFieldStyle(.roundedBorder)
-                TextField("タイム（例 45:30、1:30:00）", text: $duration)
-                    .keyboardType(.numbersAndPunctuation).textFieldStyle(.roundedBorder)
-                TextField("一言（任意、24文字まで）", text: $note)
-                    .textFieldStyle(.roundedBorder)
-                Text("一言は改行なしの24文字まで。画像では1行に収まるよう縮小します。")
+                Text(tr("タイム（任意）", "Time (optional)")).font(.headline)
+                HStack {
+                    timeField(tr("時間", "Hours"), text: $hours)
+                    timeField(tr("分", "Minutes"), text: $minutes)
+                    timeField(tr("秒（任意）", "Sec (optional)"), text: $seconds)
+                }
+                Text(tr("秒が分からなくても、タイムが分からなくても作れます。", "You can leave seconds or the entire time blank."))
                     .font(.caption).foregroundStyle(.secondary)
-                if !valid {
-                    Text("距離は0.01〜1000 km（小数2桁まで）、タイムは分:秒 または 時:分:秒で入力してください。一言は改行なしの24文字までです。")
+                if !durationValue.isValid {
+                    Text(tr("24時間以内、分と秒は0〜59で入力してください。", "Enter a positive time up to 24 hours; minutes and seconds must be 0–59."))
+                        .font(.caption).foregroundStyle(.red)
+                }
+                TextField(tr("一言（任意、24文字まで）", "Note (optional, 24 characters)"), text: $note)
+                    .textFieldStyle(.roundedBorder)
+                Text(tr("一言は改行なしの24文字まで。画像では1行に収まるよう縮小します。", "Up to 24 characters on one line; text shrinks to fit the image."))
+                    .font(.caption).foregroundStyle(.secondary)
+                if distanceValue == nil {
+                    Text(tr("距離は0.01〜1000 km（小数2桁まで）で入力してください。", "Enter 0.01–1000 km, with up to two decimal places."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if isDemo {
-                    Button("自分の記録に戻す") {
-                        isDemo = false; date = .now; distance = ""; duration = ""; note = ""; message = ""
+                    Button(tr("自分の記録に戻す", "Return to my run")) {
+                        isDemo = false; date = .now; distance = ""; hours = ""; minutes = ""; seconds = ""; note = ""; message = ""
                     }
-                    Text("架空のサンプルです。画像にもSAMPLEと表示されます。")
+                    Text(tr("架空のサンプルです。画像にもSAMPLEと表示されます。", "This fictional example is labeled SAMPLE on the image."))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Button("架空のサンプルを見る") {
-                        isDemo = true; date = .now; distance = "5"; duration = "28:30"; note = "朝の空気が気持ちよかった"; message = ""
-                    }.disabled(!distance.isEmpty || !duration.isEmpty || !note.isEmpty)
+                    Button(tr("架空のサンプルを見る", "See a sample")) {
+                        isDemo = true; date = .now; distance = "5"; hours = ""; minutes = "28"; seconds = "30"; note = tr("朝の空気が気持ちよかった", "Fresh morning air"); message = ""
+                    }.disabled(!distance.isEmpty || !hours.isEmpty || !minutes.isEmpty || !seconds.isEmpty || !note.isEmpty)
                 }
-                Button("作品をアプリ内に保存") { save() }
+                Button(tr("作品をアプリ内に保存", "Save to app")) { save() }
                     .buttonStyle(.borderedProminent).disabled(!valid)
-                Button("画像を共有") {
-                    guard let image = render() else { message = "画像を作成できませんでした"; return }
+                Button(tr("画像を共有", "Share image")) {
+                    guard valid, let image = card.render() else { message = tr("画像を作成できませんでした", "Could not create image"); return }
                     sharing = ShareImage(image: image)
                 }.buttonStyle(.bordered).disabled(!valid)
                 if !message.isEmpty { Text(message).font(.caption) }
-                NavigationLink("保存した作品を見る") { ProbeSavedArtworks() }
+                NavigationLink(tr("保存した作品を見る", "View saved artwork")) { ProbeSavedArtworks() }
             }.padding()
         }
-        .navigationTitle("ランの絵はがき")
+        .navigationTitle(tr("ランの絵はがき", "Run Postcard"))
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $sharing) { item in
-            PostcardShareSheet(image: item.image)
+        .sheet(item: $sharing) { item in PostcardShareSheet(image: item.image) }
+        .onChange(of: selectedPhoto) { _, item in
+            guard let item else { return }
+            let id = background.beginPhoto()
+            photoFailed = false
+            Task { @MainActor in
+                let data = try? await item.loadTransferable(type: Data.self)
+                let image = data.flatMap { RouteArtView.backgroundImage(from: $0) }
+                guard background.completePhoto(id, image: image) else { return }
+                photoFailed = image == nil
+                selectedPhoto = nil
+            }
         }
     }
 
-    @MainActor private func render() -> UIImage? {
-        guard valid else { return nil }
-        let renderer = ImageRenderer(content: card.frame(width: 360, height: 450).environment(\.dynamicTypeSize, .medium))
-        renderer.scale = 3
-        return renderer.uiImage
+    private func timeField(_ title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption)
+            TextField("—", text: text).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                .accessibilityLabel(title)
+        }
     }
 
     @MainActor private func save() {
-        guard let data = render()?.pngData() else { message = "画像を作成できませんでした"; return }
+        guard valid, let data = card.render()?.pngData() else { message = tr("画像を作成できませんでした", "Could not create image"); return }
         do {
             let directory = try ProbeSavedArtworks.directory()
             try ProbeArtworkLibrary.prepareDirectory(directory)
             try data.write(to: directory.appendingPathComponent("\(UUID().uuidString).png"), options: .atomic)
-            message = "作品を保存しました"
+            message = tr("作品を保存しました", "Artwork saved")
         } catch {
-            message = "作品を保存できませんでした"
+            message = tr("作品を保存できませんでした", "Could not save artwork")
         }
     }
 
